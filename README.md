@@ -41,3 +41,26 @@ Use typed operations, explicit state ownership, bounded queues and replaceable I
 
 Layout: `src/` domain/adapters, `tests/` fixtures, `formal/` models, `bench/` workloads, `docs/` evidence. See [spec](https://github.com/atto-lang/atto-spec) and [POC conformance](https://github.com/atto-poc/atto-poc-conformance).
 <!-- /atto-poc-roadmap-v1 -->
+
+<!-- atto-poc-implementation-v2 -->
+## Detailed implementation design (proposed)
+
+**Components:** Household/firm agents, synthetic market, accounting ledger, virtual clock. Explicit ownership, typed interfaces and bounded queues.
+
+### Algorithm and implementation order
+Use simplified agent rules, integer currency and resource balances, deterministic market clearing and configurable scenario parameters; no real-world forecast claims.
+
+### Executable acceptance workload
+Run fixed synthetic economy under two scenarios, check accounting and compare reproducible aggregate trajectories.
+
+### Formal obligations
+Money/resource accounting under stated model, nonnegative balances and deterministic replay. Document bounds, assumptions and counterexamples.
+
+### Benchmark
+Agents/sec, market-clearing time and memory. Pin source/compiler SHAs, workload and executed runner; measure allocations and peak memory.
+
+### Delivery gates
+1. Deterministic Atto fixture and negative tests.
+2. Actual guest integration and bounded-resource/failure tests.
+3. Formal checks and applicable backend parity; report unsupported and NOT_EXECUTED explicitly. AOT and zero-guest-GC require measured evidence.
+<!-- /atto-poc-implementation-v2 -->
