@@ -6,26 +6,26 @@
 //   2. money conservation — household + firm money equals opening money plus
 //      transfers, exactly, after a full seeded run;
 //   3. nonnegative balances — no agent ever goes negative.
-// Prints one PASS line per obligation, FAIL via rt fail.
+// Prints one PASS line per obligation, FAIL via throw!.
 
 define class MiniRandom as
   mut int state = 0;
 
   constructor(int seed) {
     let mut int s = seed % 2147483647;
-    if s <= 0 then
-      s = s + 2147483646;
+    if s <= 0 do
+      set s <- s + 2147483646;
     fi
-    self.state = s;
+    set self.state <- s;
   }
 
   pub fnc next(): int {
-    self.state = (self.state * 48271) % 2147483647;
+    set self.state <- (self.state * 48271) % 2147483647;
     return self.state;
   }
 
   pub fnc next_below(int bound): int {
-    if bound <= 1 then
+    if bound <= 1 do
       return 0;
     fi
     return self.next() % bound;
@@ -38,22 +38,22 @@ define class MiniAgent as
   int labor = 0;
 
   constructor(int budget, int labor) {
-    self.budget = budget;
-    self.goods = 0;
-    self.labor = labor;
+    set self.budget <- budget;
+    set self.goods <- 0;
+    set self.labor <- labor;
   }
 
   pub fnc desired(int price, int shock_bps): int {
-    if price <= 0 then
+    if price <= 0 do
       return 0;
     fi
     let want = (self.labor * shock_bps) / price;
     let affordable = self.budget / price;
     let units = want;
-    if units > affordable then
-      units = affordable;
+    if units > affordable do
+      set units <- affordable;
     fi
-    if units < 0 then
+    if units < 0 do
       return 0;
     fi
     return units;
@@ -61,14 +61,14 @@ define class MiniAgent as
 
   pub fnc pay(int units, int price): int {
     let affordable = self.budget / price;
-    if units > affordable then
-      units = affordable;
+    if units > affordable do
+      set units <- affordable;
     fi
-    if units <= 0 then
+    if units <= 0 do
       return 0;
     fi
-    self.budget = self.budget - units * price;
-    self.goods = self.goods + units;
+    set self.budget <- self.budget - units * price;
+    set self.goods <- self.goods + units;
     return units;
   }
 end
@@ -80,44 +80,44 @@ define class MiniProducer as
   int unit_cost = 0;
 
   constructor(int cash, int capacity, int unit_cost) {
-    self.cash = cash;
-    self.inventory = 0;
-    self.capacity = capacity;
-    self.unit_cost = unit_cost;
+    set self.cash <- cash;
+    set self.inventory <- 0;
+    set self.capacity <- capacity;
+    set self.unit_cost <- unit_cost;
   }
 
   pub fnc produce(int price): int {
-    if price < self.unit_cost then
+    if price < self.unit_cost do
       return 0;
     fi
     let affordable = self.cash / self.unit_cost;
     let qty = self.capacity;
-    if qty > affordable then
-      qty = affordable;
+    if qty > affordable do
+      set qty <- affordable;
     fi
-    if qty <= 0 then
+    if qty <= 0 do
       return 0;
     fi
-    self.cash = self.cash - qty * self.unit_cost;
-    self.inventory = self.inventory + qty;
+    set self.cash <- self.cash - qty * self.unit_cost;
+    set self.inventory <- self.inventory + qty;
     return qty;
   }
 
   pub fnc sell(int units, int price): int {
-    if units > self.inventory || price <= 0 then
+    if units > self.inventory || price <= 0 do
       return 0;
     fi
-    self.inventory = self.inventory - units;
-    self.cash = self.cash + units * price;
+    set self.inventory <- self.inventory - units;
+    set self.cash <- self.cash + units * price;
     return units;
   }
 
   pub fnc pay_wages(int wage, int workers): int {
     let bill = wage * workers;
-    if self.cash < bill then
+    if self.cash < bill do
       return 0;
     fi
-    self.cash = self.cash - bill;
+    set self.cash <- self.cash - bill;
     return bill;
   }
 end
@@ -148,35 +148,35 @@ fnc run_mini(int seed, int periods, int shock_bps, int wage, int transfer_per_ag
 
   let run = new MiniRun();
   for (let i = 0; i < agents.size; i++) {
-    run.opening_money = run.opening_money + agents.get(i).budget;
+    set run.opening_money <- run.opening_money + agents.get(i).budget;
   }
   for (let i = 0; i < producers.size; i++) {
-    run.opening_money = run.opening_money + producers.get(i).cash;
+    set run.opening_money <- run.opening_money + producers.get(i).cash;
   }
 
   for (let t = 0; t < periods; t++) {
-    if transfer_per_agent > 0 then
+    if transfer_per_agent > 0 do
       for (let i = 0; i < agents.size; i++) {
         agents.get(i).budget = agents.get(i).budget + transfer_per_agent;
-        run.transfers = run.transfers + transfer_per_agent;
+        set run.transfers <- run.transfers + transfer_per_agent;
       }
     fi
 
     // Wages: the first producer pays the whole wage bill (exact, no split).
     let mut int labor_total = 0;
     for (let i = 0; i < agents.size; i++) {
-      labor_total = labor_total + agents.get(i).labor;
+      set labor_total <- labor_total + agents.get(i).labor;
     }
     let bill = producers.get(0).pay_wages(wage, labor_total);
-    if bill > 0 then
+    if bill > 0 do
       // Distribute back pro-rata by labor share; remainder to agent 0.
       let mut int share = 0;
       for (let i = 0; i < agents.size; i++) {
         let part = bill * agents.get(i).labor / labor_total;
-        if i == 0 then
-          part = bill - share;
+        if i == 0 do
+          set part <- bill - share;
         fi
-        share = share + part;
+        set share <- share + part;
         agents.get(i).budget = agents.get(i).budget + part;
       }
     fi
@@ -188,21 +188,21 @@ fnc run_mini(int seed, int periods, int shock_bps, int wage, int transfer_per_ag
     while !cleared && steps < 32 do
       let mut int demand = 0;
       for (let i = 0; i < agents.size; i++) {
-        demand = demand + agents.get(i).desired(price, shock_bps);
+        set demand <- demand + agents.get(i).desired(price, shock_bps);
       }
       let mut int supply = 0;
       for (let i = 0; i < producers.size; i++) {
-        supply = supply + producers.get(i).inventory;
-        if price >= producers.get(i).unit_cost && producers.get(i).cash >= producers.get(i).unit_cost then
-          supply = supply + producers.get(i).capacity;
+        set supply <- supply + producers.get(i).inventory;
+        if price >= producers.get(i).unit_cost && producers.get(i).cash >= producers.get(i).unit_cost do
+          set supply <- supply + producers.get(i).capacity;
         fi
       }
       if demand <= supply do
-        cleared = true;
+        set cleared <- true;
       else
-        price = price + 1;
+        set price <- price + 1;
       fi
-      steps = steps + 1;
+      set steps <- steps + 1;
     done
 
     if cleared do
@@ -214,34 +214,34 @@ fnc run_mini(int seed, int periods, int shock_bps, int wage, int transfer_per_ag
         let mut int j = 0;
         while remaining > 0 && j < producers.size do
           let offer = producers.get(j).inventory;
-          if offer > remaining then
-            offer = remaining;
+          if offer > remaining do
+            set offer <- remaining;
           fi
-          if offer > 0 then
+          if offer > 0 do
             let sold = producers.get(j).sell(offer, price);
             let paid = agents.get(i).pay(sold, price);
-            remaining = remaining - sold;
-            run.traded = run.traded + paid;
+            set remaining <- remaining - sold;
+            set run.traded <- run.traded + paid;
           fi
-          j = j + 1;
+          set j <- j + 1;
         done
       }
     fi
   }
 
   for (let i = 0; i < agents.size; i++) {
-    run.final_money = run.final_money + agents.get(i).budget;
+    set run.final_money <- run.final_money + agents.get(i).budget;
     if agents.get(i).budget < 0 do
-      rt fail("negative agent budget");
+      throw! new Error("negative agent budget");
     fi
   }
   for (let i = 0; i < producers.size; i++) {
-    run.final_money = run.final_money + producers.get(i).cash;
+    set run.final_money <- run.final_money + producers.get(i).cash;
     if producers.get(i).cash < 0 do
-      rt fail("negative producer cash");
+      throw! new Error("negative producer cash");
     fi
   }
-  run.balanced = run.final_money == run.opening_money + run.transfers;
+  set run.balanced <- run.final_money == run.opening_money + run.transfers;
   return run;
 }
 
@@ -250,29 +250,29 @@ fnc main(): void {
   let a = run_mini(42, 10, 10000, 2, 0);
   let b = run_mini(42, 10, 10000, 2, 0);
   if a.traded != b.traded do
-    rt fail("deterministic replay: traded differs");
+    throw! new Error("deterministic replay: traded differs");
   fi
   if a.final_money != b.final_money do
-    rt fail("deterministic replay: final money differs");
+    throw! new Error("deterministic replay: final money differs");
   fi
   stdio.stdout.println("PASS deterministic-replay");
 
   // Obligation 2: money conservation in both scenarios.
   if !a.balanced do
-    rt fail("baseline conservation");
+    throw! new Error("baseline conservation");
   fi
   stdio.stdout.println("PASS conservation-baseline");
 
   let c = run_mini(42, 10, 13000, 2, 3);
   if !c.balanced do
-    rt fail("stimulus conservation");
+    throw! new Error("stimulus conservation");
   fi
   stdio.stdout.println("PASS conservation-stimulus");
 
   // Obligation 3: the shock and the stimulus must move aggregates; a frozen
   // economy would trivially satisfy the invariants above.
   if !(c.traded > 0 && a.traded > 0) do
-    rt fail("empty market: no trades recorded");
+    throw! new Error("empty market: no trades recorded");
   fi
   stdio.stdout.println("PASS trades-recorded");
 

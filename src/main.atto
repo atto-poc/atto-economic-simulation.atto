@@ -26,9 +26,9 @@ end
 
 pub fnc demand_multiplier(Shock shock): int {
   // Basis points; 10000 = unit demand.
-  if shock eq Shock.Boom then
+  if shock eq Shock.Boom do
     return 13000;
-  elif shock eq Shock.Recession then
+  elif shock eq Shock.Recession do
     return 7000;
   fi
   return 10000;
@@ -59,20 +59,20 @@ define class Random as
 
   constructor(int seed) {
     let mut int s = seed % 2147483647;
-    if s <= 0 then
-      s = s + 2147483646;
+    if s <= 0 do
+      set s <- s + 2147483646;
     fi
-    self.state = s;
+    set self.state <- s;
   }
 
   pub fnc next(): int {
-    self.state = (self.state * 48271) % 2147483647;
+    set self.state <- (self.state * 48271) % 2147483647;
     return self.state;
   }
 
   // Uniform-ish draw in 0..bound-1.
   pub fnc next_below(int bound): int {
-    if bound <= 1 then
+    if bound <= 1 do
       return 0;
     fi
     return self.next() % bound;
@@ -91,16 +91,16 @@ define class Ledger as
   mut int money_spent = 0;
 
   pub fnc record_wage(int amount): void {
-    self.wages = self.wages + amount;
+    set self.wages <- self.wages + amount;
   }
 
   pub fnc record_production(int qty): void {
-    self.production = self.production + qty;
+    set self.production <- self.production + qty;
   }
 
   pub fnc record_trade(int qty, int spent): void {
-    self.goods_traded = self.goods_traded + qty;
-    self.money_spent = self.money_spent + spent;
+    set self.goods_traded <- self.goods_traded + qty;
+    set self.money_spent <- self.money_spent + spent;
   }
 end
 
@@ -117,26 +117,26 @@ define class Household as
   int labor = 0;
 
   constructor(int id, int budget, int labor) {
-    self.id = id;
-    self.budget = budget;
-    self.goods = 0;
-    self.goods_value = 0;
-    self.spent = 0;
-    self.labor = labor;
+    set self.id <- id;
+    set self.budget <- budget;
+    set self.goods <- 0;
+    set self.goods_value <- 0;
+    set self.spent <- 0;
+    set self.labor <- labor;
   }
 
   pub fnc work(int wage): int {
     let income = self.labor * wage;
-    self.budget = self.budget + income;
+    set self.budget <- self.budget + income;
     return income;
   }
 
   // Direct budget credit without labor scaling (wage distributions).
   pub fnc receive(int amount): int {
-    if amount <= 0 then
+    if amount <= 0 do
       return 0;
     fi
-    self.budget = self.budget + amount;
+    set self.budget <- self.budget + amount;
     return amount;
   }
 
@@ -145,23 +145,23 @@ define class Household as
   // (money + real goods at cost) exact across firms with different costs.
   pub fnc receive_goods(int units, int unit_cost): int {
     let value = units * unit_cost;
-    self.goods_value = self.goods_value + value;
+    set self.goods_value <- self.goods_value + value;
     return value;
   }
 
   // Labor-driven demand at the given price, scaled by the shock in basis
   // points and capped by the budget. Integer arithmetic only.
   pub fnc desired(int price, int shock_bps): int {
-    if price <= 0 then
+    if price <= 0 do
       return 0;
     fi
     let want = (self.labor * shock_bps) / price;
     let affordable = self.budget / price;
     let units = want;
-    if units > affordable then
-      units = affordable;
+    if units > affordable do
+      set units <- affordable;
     fi
-    if units < 0 then
+    if units < 0 do
       return 0;
     fi
     return units;
@@ -170,20 +170,20 @@ define class Household as
   // Pay for `units` at `price`, capped by the remaining budget. Returns the
   // number of units actually paid for.
   pub fnc pay(int units, int price): int {
-    if units <= 0 || price <= 0 then
+    if units <= 0 || price <= 0 do
       return 0;
     fi
     let affordable = self.budget / price;
-    if units > affordable then
-      units = affordable;
+    if units > affordable do
+      set units <- affordable;
     fi
-    if units <= 0 then
+    if units <= 0 do
       return 0;
     fi
     let cost = units * price;
-    self.budget = self.budget - cost;
-    self.goods = self.goods + units;
-    self.spent = self.spent + cost;
+    set self.budget <- self.budget - cost;
+    set self.goods <- self.goods + units;
+    set self.spent <- self.spent + cost;
     return units;
   }
 
@@ -207,13 +207,13 @@ define class Firm as
   int unit_cost = 0;
 
   constructor(int id, int cash, int capacity, int unit_cost) {
-    self.id = id;
-    self.cash = cash;
-    self.inventory = 0;
-    self.revenue = 0;
-    self.produced = 0;
-    self.capacity = capacity;
-    self.unit_cost = unit_cost;
+    set self.id <- id;
+    set self.cash <- cash;
+    set self.inventory <- 0;
+    set self.revenue <- 0;
+    set self.produced <- 0;
+    set self.capacity <- capacity;
+    set self.unit_cost <- unit_cost;
   }
 
   pub fnc produce(int price): Result<int, string> {
@@ -225,15 +225,15 @@ define class Firm as
     }
     let affordable = self.cash / self.unit_cost;
     let qty = self.capacity;
-    if qty > affordable then
-      qty = affordable;
+    if qty > affordable do
+      set qty <- affordable;
     fi
-    if qty <= 0 then
+    if qty <= 0 do
       return Ok(0);
     fi
-    self.cash = self.cash - qty * self.unit_cost;
-    self.inventory = self.inventory + qty;
-    self.produced = self.produced + qty;
+    set self.cash <- self.cash - qty * self.unit_cost;
+    set self.inventory <- self.inventory + qty;
+    set self.produced <- self.produced + qty;
     return Ok(qty);
   }
 
@@ -244,9 +244,9 @@ define class Firm as
     guard price > 0 {
       return Err("price must be positive");
     }
-    self.inventory = self.inventory - units;
-    self.cash = self.cash + units * price;
-    self.revenue = self.revenue + units * price;
+    set self.inventory <- self.inventory - units;
+    set self.cash <- self.cash + units * price;
+    set self.revenue <- self.revenue + units * price;
     return Ok(units);
   }
 
@@ -255,7 +255,7 @@ define class Firm as
     guard self.cash >= bill {
       return Err("wage bill exceeds cash");
     }
-    self.cash = self.cash - bill;
+    set self.cash <- self.cash - bill;
     return Ok(bill);
   }
 
@@ -277,17 +277,17 @@ define class MarketOutcome as
   mut int spending = 0;
 
   constructor(int price, int steps, int traded, int spending) {
-    self.price = price;
-    self.steps = steps;
-    self.traded = traded;
-    self.spending = spending;
+    set self.price <- price;
+    set self.steps <- steps;
+    set self.traded <- traded;
+    set self.spending <- spending;
   }
 end
 
 fnc total_demand(borrow mut Array<Household> households, int price, int shock_bps): int {
   let mut int total = 0;
   for (let i = 0; i < households.size; i++) {
-    total = total + households.get(i).desired(price, shock_bps);
+    set total <- total + households.get(i).desired(price, shock_bps);
   }
   return total;
 }
@@ -296,9 +296,9 @@ fnc total_supply(borrow mut Array<Firm> firms, int price): int {
   let mut int total = 0;
   for (let i = 0; i < firms.size; i++) {
     let firm = firms.get(i);
-    total = total + firm.inventory;
-    if price >= firm.unit_cost && firm.cash >= firm.unit_cost then
-      total = total + firm.capacity;
+    set total <- total + firm.inventory;
+    if price >= firm.unit_cost && firm.cash >= firm.unit_cost do
+      set total <- total + firm.capacity;
     fi
   }
   return total;
@@ -309,38 +309,38 @@ fnc total_supply(borrow mut Array<Firm> firms, int price): int {
 pub fnc pay_wage_bills(borrow mut Array<Firm> firms, borrow mut Array<Household> households, int wage): int {
   let mut int labor_total = 0;
   for (let i = 0; i < households.size; i++) {
-    labor_total = labor_total + households.get(i).labor;
+    set labor_total <- labor_total + households.get(i).labor;
   }
   let mut int capacity_total = 0;
   for (let i = 0; i < firms.size; i++) {
-    capacity_total = capacity_total + firms.get(i).capacity;
+    set capacity_total <- capacity_total + firms.get(i).capacity;
   }
-  if capacity_total <= 0 || labor_total <= 0 || wage <= 0 then
+  if capacity_total <= 0 || labor_total <= 0 || wage <= 0 do
     return 0;
   fi
   let mut int workers_assigned = 0;
   let mut int paid = 0;
   for (let i = 0; i < firms.size; i++) {
     let mut int workers = labor_total * firms.get(i).capacity / capacity_total;
-    if i == firms.size - 1 then
-      workers = labor_total - workers_assigned;
+    if i == firms.size - 1 do
+      set workers <- labor_total - workers_assigned;
     fi
-    workers_assigned = workers_assigned + workers;
+    set workers_assigned <- workers_assigned + workers;
     let bill = firms.get(i).pay_wages(wage, workers);
-    match bill over
+    do match<void> bill over
       on Ok(amount) -> {
-        paid = paid + amount;
+        set paid <- paid + amount;
         // Households receive the bill pro-rata by labor share of the whole
         // economy; the last household absorbs the integer remainder so the
         // distributed total equals the bill exactly.
         let mut int distributed = 0;
         for (let j = 0; j < households.size; j++) {
           let share = amount * households.get(j).labor / labor_total;
-          if j == households.size - 1 then
-            share = amount - distributed;
+          if j == households.size - 1 do
+            set share <- amount - distributed;
           fi
           households.get(j).receive(share);
-          distributed = distributed + share;
+          set distributed <- distributed + share;
         }
       }
       on Err(_message) -> { }
@@ -363,17 +363,17 @@ pub fnc clear_market(
     let demand = total_demand(households, price, shock_bps);
     let supply = total_supply(firms, price);
     if demand <= supply do
-      cleared = true;
+      set cleared <- true;
     else
-      price = price + 1;
+      set price <- price + 1;
     fi
-    steps = steps + 1;
+    set steps <- steps + 1;
   done
 
   // Production at the clearing price.
   for (let i = 0; i < firms.size; i++) {
     let made = firms.get(i).produce(price);
-    match made over
+    do match<void> made over
       on Ok(qty) -> { ledger.record_production(qty); }
       on Err(_message) -> { }
     end
@@ -390,24 +390,24 @@ pub fnc clear_market(
     while remaining > 0 && j < firms.size do
       let firm = firms.get(j);
       let offer = firm.inventory;
-      if offer > remaining then
-        offer = remaining;
+      if offer > remaining do
+        set offer <- remaining;
       fi
-      if offer > 0 then
+      if offer > 0 do
         let sold = firm.sell(offer, price);
-        match sold over
+        do match<void> sold over
           on Ok(qty) -> {
             let paid = household.pay(qty, price);
             household.receive_goods(paid, firm.unit_cost);
-            remaining = remaining - qty;
-            traded = traded + qty;
-            spending = spending + paid * price;
+            set remaining <- remaining - qty;
+            set traded <- traded + qty;
+            set spending <- spending + paid * price;
             ledger.record_trade(paid, paid * price);
           }
           on Err(_message) -> { }
         end
       fi
-      j = j + 1;
+      set j <- j + 1;
     done
   }
 
@@ -426,19 +426,19 @@ fnc insertion_sort(borrow mut Array<int> values): void {
       let tmp = values.get(j - 1);
       values.set(j - 1, values.get(j));
       values.set(j, tmp);
-      j = j - 1;
+      set j <- j - 1;
     done
-    i = i + 1;
+    set i <- i + 1;
   done
 }
 
 pub fnc mean(values: Array<int>): Option<int> {
-  if values.size == 0 then
+  if values.size == 0 do
     return None;
   fi
   let mut int total = 0;
   for (let i = 0; i < values.size; i++) {
-    total = total + values.get(i);
+    set total <- total + values.get(i);
   }
   return Some(total / values.size);
 }
@@ -447,7 +447,7 @@ pub fnc mean(values: Array<int>): Option<int> {
 // 10000 = maximal inequality. Deterministic integer arithmetic.
 pub fnc gini(values: Array<int>): int {
   let n = values.size;
-  if n <= 1 then
+  if n <= 1 do
     return 0;
   fi
   let mut Array<int> sorted = new Array<int>();
@@ -458,10 +458,10 @@ pub fnc gini(values: Array<int>): int {
   let mut int total = 0;
   let mut int weighted = 0;
   for (let i = 0; i < n; i++) {
-    total = total + sorted.get(i);
-    weighted = weighted + (i + 1) * sorted.get(i);
+    set total <- total + sorted.get(i);
+    set weighted <- weighted + (i + 1) * sorted.get(i);
   }
-  if total <= 0 then
+  if total <= 0 do
     return 0;
   fi
   return (20000 * weighted) / (n * total) - (10000 * (n + 1)) / n;
@@ -514,21 +514,21 @@ pub fnc run_scenario(
   let ledger = new Ledger();
   let mut int opening_money = 0;
   for (let i = 0; i < households.size; i++) {
-    opening_money = opening_money + households.get(i).budget;
+    set opening_money <- opening_money + households.get(i).budget;
   }
   for (let i = 0; i < firms.size; i++) {
-    opening_money = opening_money + firms.get(i).cash;
+    set opening_money <- opening_money + firms.get(i).cash;
   }
 
   let mut Array<int> prices = new Array<int>();
   let mut Array<int> wealth = new Array<int>();
 
   for (let t = 0; t < periods; t++) {
-    if transfer_per_household > 0 then
+    if transfer_per_household > 0 do
       for (let i = 0; i < households.size; i++) {
         // work() credits labor * transfer; opening money grows by exactly
         // that amount so the conservation invariant stays exact.
-        opening_money = opening_money + households.get(i).work(transfer_per_household);
+        set opening_money <- opening_money + households.get(i).work(transfer_per_household);
       }
     fi
     let wages = pay_wage_bills(firms, households, wage);
@@ -554,15 +554,15 @@ pub fnc run_scenario(
   }
 
   let report = new ScenarioReport();
-  report.periods = periods;
-  report.total_traded = ledger.goods_traded;
-  report.total_spending = ledger.money_spent;
-  report.total_wages = ledger.wages;
-  report.opening_money = opening_money;
-  report.final_household_money = final_household_money;
-  report.final_firm_money = final_firm_money;
-  report.final_inventory_value = final_inventory_value;
-  report.final_goods_value = final_goods_value;
+  set report.periods <- periods;
+  set report.total_traded <- ledger.goods_traded;
+  set report.total_spending <- ledger.money_spent;
+  set report.total_wages <- ledger.wages;
+  set report.opening_money <- opening_money;
+  set report.final_household_money <- final_household_money;
+  set report.final_firm_money <- final_firm_money;
+  set report.final_inventory_value <- final_inventory_value;
+  set report.final_goods_value <- final_goods_value;
   // Conservation: money plus real goods at production cost. Production moves
   // firm cash into inventory at unit cost; sales move inventory into household
   // goods at unit cost while cash moves household -> firm at price, so every
@@ -571,11 +571,11 @@ pub fnc run_scenario(
     final_household_money + final_firm_money
       + final_inventory_value + final_goods_value == opening_money;
   let avg_price = mean(prices);
-  match avg_price over
+  do match<void> avg_price over
     on Some(value) -> { report.mean_price = value; }
     on None -> { report.mean_price = 0; }
   end
-  report.gini_households = gini(wealth);
+  set report.gini_households <- gini(wealth);
   return report;
 }
 
@@ -591,7 +591,7 @@ define actor ClearingHouse as
 
   receive(ActorMail<(int, Channel<int>)> notice): void {
     let (price, reply_to) = notice.value;
-    self.notices = self.notices + 1;
+    set self.notices <- self.notices + 1;
     reply_to.send(price);
   }
 end
