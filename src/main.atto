@@ -1,0 +1,637 @@
+// Atto PoC: synthetic economic simulation — design fixtures, verified-example
+// dialect (classes, enums, guard, Result/Option, match, borrow mut arrays) plus
+// preview syntax (actors, suspends, channels, tasks) for the clearing house.
+//
+// Subject: seeded synthetic households and firms trade in a tâtonnement goods
+// market with integer currency, a deterministic Lehmer PRNG, wage bills paid
+// pro-rata by firm capacity, strict money-conservation accounting, and
+// aggregate statistics (mean price, integer-scaled Gini) across scenarios.
+//
+// Status: NOT_EXECUTED — design fixture pending compiler support.
+
+// ---------------------------------------------------------------------------
+// Enums: shocks and scenario labels.
+// ---------------------------------------------------------------------------
+
+define enum Shock as
+  Calm
+  Boom
+  Recession
+end
+
+define enum Scenario as
+  Baseline
+  Stimulus
+end
+
+pub fnc demand_multiplier(Shock shock): int {
+  // Basis points; 10000 = unit demand.
+  if shock eq Shock.Boom do
+    return 13000;
+  elif shock eq Shock.Recession do
+    return 7000;
+  fi
+  return 10000;
+}
+
+pub fnc describe(Shock shock): string {
+  return match shock over
+    on Shock.Calm -> "calm",
+    on Shock.Boom -> "boom",
+    on Shock.Recession -> "recession",
+  end
+}
+
+pub fnc describe_scenario(Scenario scenario): string {
+  return match scenario over
+    on Scenario.Baseline -> "baseline",
+    on Scenario.Stimulus -> "stimulus",
+  end
+}
+
+// ---------------------------------------------------------------------------
+// Deterministic PRNG (Lehmer / MINSTD). Same seed => same economy, so every
+// fixture below is exactly replayable.
+// ---------------------------------------------------------------------------
+
+define class Random as
+  mut int state = 0;
+
+  constructor(int seed) {
+    let mut int s = seed % 2147483647;
+    if s <= 0 do
+      set s <- s + 2147483646;
+    fi
+    set self.state <- s;
+  }
+
+  pub fnc next(): int {
+    set self.state <- (self.state * 48271) % 2147483647;
+    return self.state;
+  }
+
+  // Uniform-ish draw in 0..bound-1.
+  pub fnc next_below(int bound): int {
+    if bound <= 1 do
+      return 0;
+    fi
+    return self.next() % bound;
+  }
+end
+
+// ---------------------------------------------------------------------------
+// Ledger: flow accounting for one scenario run. Money conservation is checked
+// against balances at the end of the run; these counters record the paths.
+// ---------------------------------------------------------------------------
+
+define class Ledger as
+  mut int wages = 0;
+  mut int production = 0;
+  mut int goods_traded = 0;
+  mut int money_spent = 0;
+
+  pub fnc record_wage(int amount): void {
+    set self.wages <- self.wages + amount;
+  }
+
+  pub fnc record_production(int qty): void {
+    set self.production <- self.production + qty;
+  }
+
+  pub fnc record_trade(int qty, int spent): void {
+    set self.goods_traded <- self.goods_traded + qty;
+    set self.money_spent <- self.money_spent + spent;
+  }
+end
+
+// ---------------------------------------------------------------------------
+// Household: earns labor income, holds a goods stock, buys up to its budget.
+// ---------------------------------------------------------------------------
+
+define class Household as
+  int id: 0
+  mut int budget = 0;
+  mut int goods = 0;
+  mut int goods_value = 0;
+  mut int spent = 0;
+  int labor = 0;
+
+  constructor(int id, int budget, int labor) {
+    set self.id <- id;
+    set self.budget <- budget;
+    set self.goods <- 0;
+    set self.goods_value <- 0;
+    set self.spent <- 0;
+    set self.labor <- labor;
+  }
+
+  pub fnc work(int wage): int {
+    let income = self.labor * wage;
+    set self.budget <- self.budget + income;
+    return income;
+  }
+
+  // Direct budget credit without labor scaling (wage distributions).
+  pub fnc receive(int amount): int {
+    if amount <= 0 do
+      return 0;
+    fi
+    set self.budget <- self.budget + amount;
+    return amount;
+  }
+
+  // Record goods at their source production cost. The purchase price already
+  // moved through the budget in pay(); this keeps the conservation invariant
+  // (money + real goods at cost) exact across firms with different costs.
+  pub fnc receive_goods(int units, int unit_cost): int {
+    let value = units * unit_cost;
+    set self.goods_value <- self.goods_value + value;
+    return value;
+  }
+
+  // Labor-driven demand at the given price, scaled by the shock in basis
+  // points and capped by the budget. Integer arithmetic only.
+  pub fnc desired(int price, int shock_bps): int {
+    if price <= 0 do
+      return 0;
+    fi
+    let want = (self.labor * shock_bps) / price;
+    let affordable = self.budget / price;
+    let units = want;
+    if units > affordable do
+      set units <- affordable;
+    fi
+    if units < 0 do
+      return 0;
+    fi
+    return units;
+  }
+
+  // Pay for `units` at `price`, capped by the remaining budget. Returns the
+  // number of units actually paid for.
+  pub fnc pay(int units, int price): int {
+    if units <= 0 || price <= 0 do
+      return 0;
+    fi
+    let affordable = self.budget / price;
+    if units > affordable do
+      set units <- affordable;
+    fi
+    if units <= 0 do
+      return 0;
+    fi
+    let cost = units * price;
+    set self.budget <- self.budget - cost;
+    set self.goods <- self.goods + units;
+    set self.spent <- self.spent + cost;
+    return units;
+  }
+
+  pub fnc net_worth(int price): int {
+    return self.budget + self.goods * price;
+  }
+end
+
+// ---------------------------------------------------------------------------
+// Firm: produces up to capacity when price covers unit cost, sells from
+// inventory, pays the aggregate wage bill. Err values, never throws.
+// ---------------------------------------------------------------------------
+
+define class Firm as
+  int id: 0
+  mut int cash = 0;
+  mut int inventory = 0;
+  mut int revenue = 0;
+  mut int produced = 0;
+  int capacity = 0;
+  int unit_cost = 0;
+
+  constructor(int id, int cash, int capacity, int unit_cost) {
+    set self.id <- id;
+    set self.cash <- cash;
+    set self.inventory <- 0;
+    set self.revenue <- 0;
+    set self.produced <- 0;
+    set self.capacity <- capacity;
+    set self.unit_cost <- unit_cost;
+  }
+
+  pub fnc produce(int price): Result<int, string> {
+    guard self.unit_cost > 0 {
+      return Err("unit cost must be positive");
+    }
+    guard price >= self.unit_cost {
+      return Err("price below unit cost");
+    }
+    let affordable = self.cash / self.unit_cost;
+    let qty = self.capacity;
+    if qty > affordable do
+      set qty <- affordable;
+    fi
+    if qty <= 0 do
+      return Ok(0);
+    fi
+    set self.cash <- self.cash - qty * self.unit_cost;
+    set self.inventory <- self.inventory + qty;
+    set self.produced <- self.produced + qty;
+    return Ok(qty);
+  }
+
+  pub fnc sell(int units, int price): Result<int, string> {
+    guard units <= self.inventory {
+      return Err("oversell: units exceed inventory");
+    }
+    guard price > 0 {
+      return Err("price must be positive");
+    }
+    set self.inventory <- self.inventory - units;
+    set self.cash <- self.cash + units * price;
+    set self.revenue <- self.revenue + units * price;
+    return Ok(units);
+  }
+
+  pub fnc pay_wages(int wage, int workers): Result<int, string> {
+    let bill = wage * workers;
+    guard self.cash >= bill {
+      return Err("wage bill exceeds cash");
+    }
+    set self.cash <- self.cash - bill;
+    return Ok(bill);
+  }
+
+  pub fnc net_worth(): int {
+    return self.cash + self.inventory * self.unit_cost;
+  }
+end
+
+// ---------------------------------------------------------------------------
+// Market: bounded tâtonnement price search, then production and trade at the
+// clearing price. Deterministic: households buy in id order, firms fill in id
+// order, and the price walk has a hard step bound.
+// ---------------------------------------------------------------------------
+
+define class MarketOutcome as
+  mut int price = 0;
+  mut int steps = 0;
+  mut int traded = 0;
+  mut int spending = 0;
+
+  constructor(int price, int steps, int traded, int spending) {
+    set self.price <- price;
+    set self.steps <- steps;
+    set self.traded <- traded;
+    set self.spending <- spending;
+  }
+end
+
+fnc total_demand(borrow mut Array<Household> households, int price, int shock_bps): int {
+  let mut int total = 0;
+  for (let i = 0; i < households.size; i++) {
+    set total <- total + households.get(i).desired(price, shock_bps);
+  }
+  return total;
+}
+
+fnc total_supply(borrow mut Array<Firm> firms, int price): int {
+  let mut int total = 0;
+  for (let i = 0; i < firms.size; i++) {
+    let firm = firms.get(i);
+    set total <- total + firm.inventory;
+    if price >= firm.unit_cost && firm.cash >= firm.unit_cost do
+      set total <- total + firm.capacity;
+    fi
+  }
+  return total;
+}
+
+// Firms pay the aggregate wage bill pro-rata by capacity share; the last firm
+// absorbs the integer-division remainder so the wage total is exact.
+pub fnc pay_wage_bills(borrow mut Array<Firm> firms, borrow mut Array<Household> households, int wage): int {
+  let mut int labor_total = 0;
+  for (let i = 0; i < households.size; i++) {
+    set labor_total <- labor_total + households.get(i).labor;
+  }
+  let mut int capacity_total = 0;
+  for (let i = 0; i < firms.size; i++) {
+    set capacity_total <- capacity_total + firms.get(i).capacity;
+  }
+  if capacity_total <= 0 || labor_total <= 0 || wage <= 0 do
+    return 0;
+  fi
+  let mut int workers_assigned = 0;
+  let mut int paid = 0;
+  for (let i = 0; i < firms.size; i++) {
+    let mut int workers = labor_total * firms.get(i).capacity / capacity_total;
+    if i == firms.size - 1 do
+      set workers <- labor_total - workers_assigned;
+    fi
+    set workers_assigned <- workers_assigned + workers;
+    let bill = firms.get(i).pay_wages(wage, workers);
+    do match<void> bill over
+      on Ok(amount) -> {
+        set paid <- paid + amount;
+        // Households receive the bill pro-rata by labor share of the whole
+        // economy; the last household absorbs the integer remainder so the
+        // distributed total equals the bill exactly.
+        let mut int distributed = 0;
+        for (let j = 0; j < households.size; j++) {
+          let share = amount * households.get(j).labor / labor_total;
+          if j == households.size - 1 do
+            set share <- amount - distributed;
+          fi
+          households.get(j).receive(share);
+          set distributed <- distributed + share;
+        }
+      }
+      on Err(_message) -> { }
+    end
+  }
+  return paid;
+}
+
+pub fnc clear_market(
+    borrow mut Array<Household> households,
+    borrow mut Array<Firm> firms,
+    borrow mut Ledger ledger,
+    int shock_bps,
+    int start_price): MarketOutcome {
+  // Bounded, deterministic price walk: raise by 1 until supply covers demand.
+  let mut int price = start_price;
+  let mut int steps = 0;
+  let mut bool cleared = false;
+  while !cleared && steps < 64 do
+    let demand = total_demand(households, price, shock_bps);
+    let supply = total_supply(firms, price);
+    if demand <= supply do
+      set cleared <- true;
+    else
+      set price <- price + 1;
+    fi
+    set steps <- steps + 1;
+  done
+
+  // Production at the clearing price.
+  for (let i = 0; i < firms.size; i++) {
+    let made = firms.get(i).produce(price);
+    do match<void> made over
+      on Ok(qty) -> { ledger.record_production(qty); }
+      on Err(_message) -> { }
+    end
+  }
+
+  // Trade: each household buys in id order, drawing from firm inventories in
+  // id order until its demand or budget is exhausted.
+  let mut int traded = 0;
+  let mut int spending = 0;
+  for (let i = 0; i < households.size; i++) {
+    let household = households.get(i);
+    let mut int remaining = household.desired(price, shock_bps);
+    let mut int j = 0;
+    while remaining > 0 && j < firms.size do
+      let firm = firms.get(j);
+      let offer = firm.inventory;
+      if offer > remaining do
+        set offer <- remaining;
+      fi
+      if offer > 0 do
+        let sold = firm.sell(offer, price);
+        do match<void> sold over
+          on Ok(qty) -> {
+            let paid = household.pay(qty, price);
+            household.receive_goods(paid, firm.unit_cost);
+            set remaining <- remaining - qty;
+            set traded <- traded + qty;
+            set spending <- spending + paid * price;
+            ledger.record_trade(paid, paid * price);
+          }
+          on Err(_message) -> { }
+        end
+      fi
+      set j <- j + 1;
+    done
+  }
+
+  return new MarketOutcome(price, steps, traded, spending);
+}
+
+// ---------------------------------------------------------------------------
+// Statistics.
+// ---------------------------------------------------------------------------
+
+fnc insertion_sort(borrow mut Array<int> values): void {
+  let mut int i = 1;
+  while i < values.size do
+    let mut int j = i;
+    while j > 0 && values.get(j - 1) > values.get(j) do
+      let tmp = values.get(j - 1);
+      values.set(j - 1, values.get(j));
+      values.set(j, tmp);
+      set j <- j - 1;
+    done
+    set i <- i + 1;
+  done
+}
+
+pub fnc mean(values: Array<int>): Option<int> {
+  if values.size == 0 do
+    return None;
+  fi
+  let mut int total = 0;
+  for (let i = 0; i < values.size; i++) {
+    set total <- total + values.get(i);
+  }
+  return Some(total / values.size);
+}
+
+// Integer-scaled Gini coefficient in basis points: 0 = perfect equality,
+// 10000 = maximal inequality. Deterministic integer arithmetic.
+pub fnc gini(values: Array<int>): int {
+  let n = values.size;
+  if n <= 1 do
+    return 0;
+  fi
+  let mut Array<int> sorted = new Array<int>();
+  for (let i = 0; i < n; i++) {
+    sorted.add(values.get(i));
+  }
+  insertion_sort(sorted);
+  let mut int total = 0;
+  let mut int weighted = 0;
+  for (let i = 0; i < n; i++) {
+    set total <- total + sorted.get(i);
+    set weighted <- weighted + (i + 1) * sorted.get(i);
+  }
+  if total <= 0 do
+    return 0;
+  fi
+  return (20000 * weighted) / (n * total) - (10000 * (n + 1)) / n;
+}
+
+// ---------------------------------------------------------------------------
+// Scenario engine: builds the synthetic economy from a seed, runs it for a
+// fixed number of periods, and reports aggregates plus conservation evidence.
+// ---------------------------------------------------------------------------
+
+define class ScenarioReport as
+  mut int periods = 0;
+  mut int total_traded = 0;
+  mut int total_spending = 0;
+  mut int total_wages = 0;
+  mut int opening_money = 0;
+  mut int final_household_money = 0;
+  mut int final_firm_money = 0;
+  mut int final_inventory_value = 0;
+  mut int final_goods_value = 0;
+  mut int mean_price = 0;
+  mut int gini_households = 0;
+  mut bool conserved = false;
+
+  constructor() { }
+end
+
+pub fnc run_scenario(
+    Shock shock,
+    int seed,
+    int periods,
+    int household_count,
+    int wage,
+    int transfer_per_household): ScenarioReport {
+  let shock_bps = demand_multiplier(shock);
+  let rng = new Random(seed);
+
+  let households = new Array<Household>();
+  for (let i = 0; i < household_count; i++) {
+    let labor = 4 + rng.next_below(8);
+    let budget = 20 + rng.next_below(60);
+    households.add(new Household(i, budget, labor));
+  }
+
+  // Two firms with different cost structures and capacities.
+  let firms = new Array<Firm>();
+  firms.add(new Firm(0, 100, 30, 1));
+  firms.add(new Firm(1, 60, 20, 2));
+
+  let ledger = new Ledger();
+  let mut int opening_money = 0;
+  for (let i = 0; i < households.size; i++) {
+    set opening_money <- opening_money + households.get(i).budget;
+  }
+  for (let i = 0; i < firms.size; i++) {
+    set opening_money <- opening_money + firms.get(i).cash;
+  }
+
+  let mut Array<int> prices = new Array<int>();
+  let mut Array<int> wealth = new Array<int>();
+
+  for (let t = 0; t < periods; t++) {
+    if transfer_per_household > 0 do
+      for (let i = 0; i < households.size; i++) {
+        // work() credits labor * transfer; opening money grows by exactly
+        // that amount so the conservation invariant stays exact.
+        set opening_money <- opening_money + households.get(i).work(transfer_per_household);
+      }
+    fi
+    let wages = pay_wage_bills(firms, households, wage);
+    ledger.record_wage(wages);
+    let outcome = clear_market(households, firms, ledger, shock_bps, 3);
+    prices.add(outcome.price);
+  }
+
+  let mut int final_household_money = 0;
+  for (let i = 0; i < households.size; i++) {
+    final_household_money = final_household_money + households.get(i).budget;
+    wealth.add(households.get(i).net_worth(prices.get(prices.size - 1)));
+  }
+  let mut int final_firm_money = 0;
+  let mut int final_inventory_value = 0;
+  for (let i = 0; i < firms.size; i++) {
+    final_firm_money = final_firm_money + firms.get(i).cash;
+    final_inventory_value = final_inventory_value + firms.get(i).inventory * firms.get(i).unit_cost;
+  }
+  let mut int final_goods_value = 0;
+  for (let i = 0; i < households.size; i++) {
+    final_goods_value = final_goods_value + households.get(i).goods_value;
+  }
+
+  let report = new ScenarioReport();
+  set report.periods <- periods;
+  set report.total_traded <- ledger.goods_traded;
+  set report.total_spending <- ledger.money_spent;
+  set report.total_wages <- ledger.wages;
+  set report.opening_money <- opening_money;
+  set report.final_household_money <- final_household_money;
+  set report.final_firm_money <- final_firm_money;
+  set report.final_inventory_value <- final_inventory_value;
+  set report.final_goods_value <- final_goods_value;
+  // Conservation: money plus real goods at production cost. Production moves
+  // firm cash into inventory at unit cost; sales move inventory into household
+  // goods at unit cost while cash moves household -> firm at price, so every
+  // unit lifecycle telescopes to zero and only printed transfers move the sum.
+  report.conserved =
+    final_household_money + final_firm_money
+      + final_inventory_value + final_goods_value == opening_money;
+  let avg_price = mean(prices);
+  do match<void> avg_price over
+    on Some(value) -> { report.mean_price = value; }
+    on None -> { report.mean_price = 0; }
+  end
+  set report.gini_households <- gini(wealth);
+  return report;
+}
+
+// ---------------------------------------------------------------------------
+// Preview syntax: the clearing house is an actor that receives trade notices
+// out-of-band and answers on a reply channel. Kept as a design fixture for
+// actor/channel support; the synchronous engine above is what the fixtures
+// exercise today.
+// ---------------------------------------------------------------------------
+
+define actor ClearingHouse as
+  mut int notices = 0;
+
+  receive(ActorMail<(int, Channel<int>)> notice): void {
+    let (price, reply_to) = notice.value;
+    set self.notices <- self.notices + 1;
+    reply_to.send(price);
+  }
+end
+
+suspends fnc scale_index(int price): Future<int> {
+  return task {
+    return price * 10000;
+  };
+}
+
+pub suspends fnc main(): int {
+  // Actor arm (preview): round-trip three prices through the clearing house.
+  using ClearingHouse() as house {
+    let replies = channel<int>(capacity: 4);
+    for (let p = 1; p <= 3; p++) {
+      house.send((p, replies));
+      val echo = await replies.receive();
+      stdio.println(echo);
+    }
+  }
+
+  // Baseline vs. stimulus: same seed, different shock and transfers.
+  val baseline = run_scenario(Shock.Calm, 42, 12, 8, 2, 0);
+  val stimulus = run_scenario(Shock.Boom, 42, 12, 8, 2, 3);
+
+  stdio.println(describe(Shock.Calm));
+  stdio.println(baseline.total_traded);
+  stdio.println(baseline.mean_price);
+  stdio.println(baseline.gini_households);
+  stdio.println(baseline.conserved);
+
+  stdio.println(describe(Shock.Boom));
+  stdio.println(stimulus.total_traded);
+  stdio.println(stimulus.mean_price);
+  stdio.println(stimulus.gini_households);
+  stdio.println(stimulus.conserved);
+
+  // Task arm (preview): scale the baseline index once the run is done.
+  val index = scale_index(baseline.mean_price);
+  stdio.println(await index);
+
+  return 0;
+}
