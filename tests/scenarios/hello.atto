@@ -13,29 +13,29 @@ define class Market as
   mut int rng_state = 1;
 
   constructor(int opening_price, int seed) {
-    self.price = opening_price;
-    self.rng_state = seed;
+    set self.price <- opening_price;
+    set self.rng_state <- seed;
   }
 
   pub fnc next_random(): int {
-    self.rng_state = (self.rng_state * 1103515245 + 12345) % 2147483648;
+    set self.rng_state <- (self.rng_state * 1103515245 + 12345) % 2147483648;
     return self.rng_state % 100;
   }
 
   pub fnc clear(int households, int firms): void {
     let int d = 0;
-    if self.price <= self.wage do d = households; fi
+    if self.price <= self.wage do set d <- households; fi
     let int s = 0;
-    if self.price >= self.cost do s = firms; fi
+    if self.price >= self.cost do set s <- firms; fi
     // Seeded demand jitter of at most one unit keeps runs reproducible.
-    if self.next_random() < 10 && d > 0 do d = d - 1; fi
-    self.demand = d;
-    self.supply = s;
-    self.inventory = self.inventory + s - d;
-    if self.inventory < 0 do self.inventory = 0; fi
-    self.rounds = self.rounds + 1;
-    if d > s do self.price = self.price + 1; fi
-    if d < s do self.price = self.price - 1; fi
+    if self.next_random() < 10 && d > 0 do set d <- d - 1; fi
+    set self.demand <- d;
+    set self.supply <- s;
+    set self.inventory <- self.inventory + s - d;
+    if self.inventory < 0 do set self.inventory <- 0; fi
+    set self.rounds <- self.rounds + 1;
+    if d > s do set self.price <- self.price + 1; fi
+    if d < s do set self.price <- self.price - 1; fi
     return;
   }
 
