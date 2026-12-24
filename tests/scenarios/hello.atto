@@ -1,3 +1,75 @@
-fnc main(): void {
-  stdio.stdout.println("PASS hello");
+// Seeded toy market: households demand one unit each while the price is
+// within their reservation bound, firms supply one unit each while the
+// price covers their cost, and unsold units accumulate as inventory.
+// Price moves by the imbalance; the run is deterministic for a given seed.
+define class Market as
+  mut int price = 0;
+  mut int supply = 0;
+  mut int demand = 0;
+  mut int rounds = 0;
+  mut int inventory = 0;
+  mut int wage = 10;
+  mut int cost = 4;
+  mut int rng_state = 1;
+
+  constructor(int opening_price, int seed) {
+    self.price = opening_price;
+    self.rng_state = seed;
+  }
+
+  pub fnc next_random(): int {
+    self.rng_state = (self.rng_state * 1103515245 + 12345) % 2147483648;
+    return self.rng_state % 100;
+  }
+
+  pub fnc clear(int households, int firms): void {
+    let int d = 0;
+    if self.price <= self.wage do d = households; fi
+    let int s = 0;
+    if self.price >= self.cost do s = firms; fi
+    // Seeded demand jitter of at most one unit keeps runs reproducible.
+    if self.next_random() < 10 && d > 0 do d = d - 1; fi
+    self.demand = d;
+    self.supply = s;
+    self.inventory = self.inventory + s - d;
+    if self.inventory < 0 do self.inventory = 0; fi
+    self.rounds = self.rounds + 1;
+    if d > s do self.price = self.price + 1; fi
+    if d < s do self.price = self.price - 1; fi
+    return;
+  }
+
+  pub fnc in_equilibrium(): bool {
+    return self.supply == self.demand && self.price >= self.cost && self.price <= self.wage;
+  }
+end
+
+fnc check(bool ok, string scenario): void {
+  if !ok do throw! new Error(scenario); fi
+}
+
+fnc exercise(): void {
+  let Market m = new Market(6, 42);
+  while !m.in_equilibrium() && m.rounds < 20 do
+    m.clear(10, 10);
+  done
+  check(m.rounds <= 20, "market converges");
+  check(m.supply == 10 && m.demand == 10, "supply meets demand");
+  check(m.price >= 4 && m.price <= 10, "price inside reservation bounds");
+  check(m.inventory >= 0, "inventory never negative");
+  // Determinism: the same seed and opening price replay identically.
+  let Market replay = new Market(6, 42);
+  while !replay.in_equilibrium() && replay.rounds < 20 do
+    replay.clear(10, 10);
+  done
+  check(replay.price == m.price && replay.rounds == m.rounds, "same seed replays identically");
+  let Market scarce = new Market(6, 7);
+  scarce.clear(10, 4);
+  check(scarce.demand > scarce.supply && scarce.price == 7, "excess demand raises price");
+  check(scarce.inventory == 0, "unmet demand leaves no inventory");
+}
+
+pub fnc main(): void {
+  exercise();
+  stdio.println("PASS economic-simulation");
 }
