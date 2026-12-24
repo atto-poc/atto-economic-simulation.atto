@@ -1,3 +1,159 @@
+// hello.atto — manifest entrypoint fixture for the economic simulation PoC.
+//
+// Mirrors the core loop of src/main.atto on a miniature economy: seeded
+// households and firms, one bounded tâtonnement price search, trade at the
+// clearing price, then the money-conservation invariant. Prints exactly
+// "PASS hello" (the harness compares trimmed stdout). Failure path uses
+// rt fail with a named obligation.
+
+define class MiniHousehold as
+  mut int budget = 0;
+  mut int goods = 0;
+  int labor = 0;
+
+  constructor(int budget, int labor) {
+    self.budget = budget;
+    self.goods = 0;
+    self.labor = labor;
+  }
+
+  pub fnc desired(int price): int {
+    if price <= 0 then
+      return 0;
+    fi
+    let want = self.labor * 10000 / price;
+    let affordable = self.budget / price;
+    let units = want;
+    if units > affordable then
+      units = affordable;
+    fi
+    if units < 0 then
+      return 0;
+    fi
+    return units;
+  }
+
+  pub fnc pay(int units, int price): int {
+    let affordable = self.budget / price;
+    if units > affordable then
+      units = affordable;
+    fi
+    if units <= 0 then
+      return 0;
+    fi
+    self.budget = self.budget - units * price;
+    self.goods = self.goods + units;
+    return units;
+  }
+end
+
+define class MiniFirm as
+  mut int cash = 0;
+  mut int inventory = 0;
+  int capacity = 0;
+  int unit_cost = 0;
+
+  constructor(int cash, int capacity, int unit_cost) {
+    self.cash = cash;
+    self.inventory = 0;
+    self.capacity = capacity;
+    self.unit_cost = unit_cost;
+  }
+
+  pub fnc produce(int price): int {
+    if price < self.unit_cost then
+      return 0;
+    fi
+    let affordable = self.cash / self.unit_cost;
+    let qty = self.capacity;
+    if qty > affordable then
+      qty = affordable;
+    fi
+    if qty <= 0 then
+      return 0;
+    fi
+    self.cash = self.cash - qty * self.unit_cost;
+    self.inventory = self.inventory + qty;
+    return qty;
+  }
+
+  pub fnc sell(int units, int price): int {
+    if units > self.inventory || price <= 0 then
+      return 0;
+    fi
+    self.inventory = self.inventory - units;
+    self.cash = self.cash + units * price;
+    return units;
+  }
+end
+
 fnc main(): void {
+  let households = new Array<MiniHousehold>();
+  households.add(new MiniHousehold(40, 5));
+  households.add(new MiniHousehold(60, 8));
+
+  let firms = new Array<MiniFirm>();
+  firms.add(new MiniFirm(100, 20, 1));
+
+  let opening = households.get(0).budget + households.get(1).budget
+    + firms.get(0).cash;
+
+  // Bounded price search: raise until supply covers demand.
+  let mut int price = 2;
+  let mut int steps = 0;
+  let mut bool cleared = false;
+  while !cleared && steps < 32 do
+    let mut int demand = 0;
+    for (let i = 0; i < households.size; i++) {
+      demand = demand + households.get(i).desired(price);
+    }
+    let supply = firms.get(0).inventory + firms.get(0).capacity;
+    if demand <= supply do
+      cleared = true;
+    else
+      price = price + 1;
+    fi
+    steps = steps + 1;
+  done
+
+  if !cleared do
+    rt fail("price search did not clear");
+  fi
+
+  firms.get(0).produce(price);
+  for (let i = 0; i < households.size; i++) {
+    let mut int remaining = households.get(i).desired(price);
+    let mut int guard_count = 0;
+    while remaining > 0 && guard_count < firms.size do
+      let offer = firms.get(0).inventory;
+      if offer > remaining then
+        offer = remaining;
+      fi
+      let sold = firms.get(0).sell(offer, price);
+      remaining = remaining - sold;
+      let paid = households.get(i).pay(sold, price);
+      guard_count = guard_count + 1;
+      if paid != sold do
+        rt fail("household could not pay at clearing price");
+      fi
+    done
+  }
+
+  // Money conservation and nonnegative balances.
+  let mut int final_money = 0;
+  for (let i = 0; i < households.size; i++) {
+    final_money = final_money + households.get(i).budget;
+    if households.get(i).budget < 0 do
+      rt fail("negative household budget");
+    fi
+  }
+  final_money = final_money + firms.get(0).cash;
+  if firms.get(0).cash < 0 do
+    rt fail("negative firm cash");
+  fi
+  if final_money != opening do
+    rt fail("money not conserved");
+  fi
+
   stdio.stdout.println("PASS hello");
 }
