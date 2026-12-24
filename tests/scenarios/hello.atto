@@ -16,27 +16,27 @@ define class Market as
     // Households demand one unit each at prices up to 10; firms supply one
     // unit each at prices from 4 up. Price moves by the imbalance.
     let int d = 0;
-    if self.price <= 10 then d = households; fi
+    if self.price <= 10 do d = households; fi
     let int s = 0;
-    if self.price >= 4 then s = firms; fi
+    if self.price >= 4 do s = firms; fi
     self.demand = d;
     self.supply = s;
     self.rounds = self.rounds + 1;
-    if d > s then self.price = self.price + 1; fi
-    if d < s then self.price = self.price - 1; fi
+    if d > s do self.price = self.price + 1; fi
+    if d < s do self.price = self.price - 1; fi
     return;
   }
 end
 
 fnc check(bool ok, string scenario): void {
-  if !ok then trap! scenario; fi
+  if !ok do throw! new Error(scenario); fi
 }
 
 fnc exercise(): void {
   let Market m = new Market(6);
-  while m.supply != m.demand && m.rounds < 20 {
+  while m.supply != m.demand && m.rounds < 20 do
     m.clear(10, 10);
-  }
+  done
   check(m.rounds <= 20, "market converges");
   check(m.supply == 10 && m.demand == 10, "supply meets demand");
   check(m.price >= 4 && m.price <= 10, "price inside reservation bounds");
